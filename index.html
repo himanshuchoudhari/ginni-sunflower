@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#030516">
+<title>A garden for you</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #030516; color: #ffd98a; font: 18px/1.5 Georgia, serif; }
+  body { display: grid; place-content: center; justify-items: center; gap: 20px; text-align: center; padding: 24px; box-sizing: border-box; }
+  svg { width: 84px; height: 84px; }
+  #petals { transform-origin: 50px 50px; animation: turn 9s linear infinite; }
+  @keyframes turn { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { #petals { animation: none; } }
+  p { margin: 0; max-width: 18em; min-height: 1.5em; }
+  button { font: inherit; color: #3a0710; background: #ffd98a; border: 0; border-radius: 999px; padding: 12px 26px; } [hidden] { display: none; }
+</style>
+</head>
+<body>
+<svg viewBox="0 0 100 100" aria-hidden="true"><g id="petals"></g><circle cx="50" cy="50" r="17" fill="#3b1a0a"/><circle cx="50" cy="50" r="9" fill="#2a1206"/></svg>
+<p id="say" role="status"></p><button id="retry" hidden>Try again</button>
+<script>
+  document.getElementById('petals').innerHTML = Array.from({ length: 18 }, (_, i) => `<path d="M50 36C42 24 45 10 50 3C55 10 58 24 50 36Z" fill="${i % 2 ? '#ffb400' : '#ffc928'}" transform="rotate(${i * 20} 50 50)"/>`).join('');
+  const say = (t) => { document.getElementById('say').textContent = t; };
+  async function open() {
+    const key = location.hash.slice(1); document.getElementById('retry').hidden = true;
+    if (!/^[\w-]{22}$/.test(key)) return say('Please scan the QR code to open this.');
+    say('Growing your garden');
+    let data;
+    try { const r = await fetch('garden.bin'); if (!r.ok) throw 0; data = await r.arrayBuffer(); } catch { say('The connection dropped.'); document.getElementById('retry').hidden = false; return; }
+    try {
+      const raw = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)), k = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+      const page = new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: data.slice(0, 12) }, k, data.slice(12)));
+      document.open(); document.write(page); document.close();
+    } catch { say('Please scan the QR code to open this.'); }
+  }
+  document.getElementById('retry').onclick = open; addEventListener('hashchange', () => location.reload()); open();
+</script>
+</body>
+</html>
