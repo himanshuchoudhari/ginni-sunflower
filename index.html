@@ -15,26 +15,46 @@
   @keyframes turn { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { #petals { animation: none; } }
   p { margin: 0; max-width: 18em; min-height: 1.5em; }
-  button { font: inherit; color: #3a0710; background: #ffd98a; border: 0; border-radius: 999px; padding: 12px 26px; } [hidden] { display: none; }
+  button { font: inherit; color: #3a0710; background: #ffd98a; border: 0; border-radius: 999px; min-height: 48px; padding: 10px 30px; cursor: pointer; }
+  form { display: grid; justify-items: center; gap: 16px; }
+  label, p { text-wrap: balance; } label { max-width: 18em; }
+  ::selection { background: #ffd98a; color: #3a0710; }
+  input { font: inherit; font-size: 20px; width: min(260px, 74vw); box-sizing: border-box; min-height: 52px; padding: 10px 20px; text-align: center; color: #fff4dc; caret-color: #ffd98a; background: #11142c; border: 1.5px solid #8d7a55; border-radius: 999px; outline: 0; }
+  input:focus { border-color: #ffd98a; box-shadow: 0 0 0 3px #ffd98a33; } button:focus-visible { outline: 3px solid #fff4dc; outline-offset: 3px; }
+  button:disabled { opacity: 0.55; }
+  [hidden] { display: none; }
 </style>
 </head>
 <body>
 <svg viewBox="0 0 100 100" aria-hidden="true"><g id="petals"></g><circle cx="50" cy="50" r="17" fill="#3b1a0a"/><circle cx="50" cy="50" r="9" fill="#2a1206"/></svg>
+<form id="ask" hidden autocomplete="off"><label for="word">Enter the password to open your garden.</label><input id="word" type="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go"><button id="go">Open</button></form>
 <p id="say" role="status"></p><button id="retry" hidden>Try again</button>
 <script>
   document.getElementById('petals').innerHTML = Array.from({ length: 18 }, (_, i) => `<path d="M50 36C42 24 45 10 50 3C55 10 58 24 50 36Z" fill="${i % 2 ? '#ffb400' : '#ffc928'}" transform="rotate(${i * 20} 50 50)"/>`).join('');
   const say = (t) => { document.getElementById('say').textContent = t; };
+  const $ = (id) => document.getElementById(id), scan = 'Please scan the QR code to open this.', join = (a, b) => { const r = new Uint8Array(a.length + b.length); r.set(a); r.set(b, a.length); return r; };
+  const unseal = async (k, d) => new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: d.subarray(0, 12) }, k, d.subarray(12)));
+  const show = (bytes) => { const page = new TextDecoder().decode(bytes); scrollTo(0, 0); document.open(); document.write(page); document.close(); };
   async function open() {
-    const key = location.hash.slice(1); document.getElementById('retry').hidden = true;
-    if (!/^[\w-]{22}$/.test(key)) return say('Please scan the QR code to open this.');
+    const key = location.hash.slice(1); $('retry').hidden = true;
+    if (!/^[\w-]{22}$/.test(key)) return say(scan);
     say('Growing your garden');
-    let data;
-    try { const r = await fetch('garden.bin'); if (!r.ok) throw 0; data = await r.arrayBuffer(); } catch { say('The connection dropped.'); document.getElementById('retry').hidden = false; return; }
-    try {
-      const raw = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)), k = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
-      const page = new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: data.slice(0, 12) }, k, data.slice(12)));
-      document.open(); document.write(page); document.close();
-    } catch { say('Please scan the QR code to open this.'); }
+    let data, inner, raw;
+    try { const r = await fetch('garden.bin', { cache: 'no-cache' }); if (!r.ok) throw 0; data = new Uint8Array(await r.arrayBuffer()); } catch { say('The connection dropped.'); $('retry').hidden = false; return; }
+    try { raw = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)); inner = await unseal(await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']), data); } catch { return say(scan); }
+    if (inner[0] !== 1) return show(inner);                    // no password set
+    say(''); $('ask').hidden = false;
+    $('ask').onsubmit = async (e) => {
+      e.preventDefault(); if ($('go').disabled) return;
+      const word = $('word').value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, '');   // capitals, spaces and punctuation don't matter
+      if (!word) { $('word').focus(); return; }
+      $('go').disabled = true; say('Opening');
+      try {
+        const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(word), 'PBKDF2', false, ['deriveKey']);
+        const k = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: join(raw, inner.subarray(1, 17)), iterations: 600000 }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+        const page = await unseal(k, inner.subarray(17)); $('word').blur(); show(page);
+      } catch { say('That’s not it. Please try again.'); $('go').disabled = false; $('word').select(); }
+    };
   }
   document.getElementById('retry').onclick = open; addEventListener('hashchange', () => location.reload()); open();
 </script>
